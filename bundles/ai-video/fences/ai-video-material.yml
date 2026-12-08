@@ -1,0 +1,61 @@
+# 真实素材用途围栏包（视频经理 · 素材镜）
+# 与 ai-video-baseline.yml / ai-video-color.yml / ai-video-bgm.yml 同口径：默认基线、只可加严、
+# 命中取严（block > review > auto）；求值语义：匹配命中后求值 when（沙箱，禁任意代码），
+# 写类动作无命中按 default_level。
+#
+# 本包守的是产品所有者 2026-09-25 定的**一条硬规定**：
+#   真实图片/视频素材**只作生成输入**（渲染素材），严禁在视频里直接静态展示素材本身；
+#   素材镜必须能证明"画面由生成模型产出"（渲染任务号 + 素材/产物指纹），
+#   成功后的品质意见保留为历史记录，不作素材准入或重生成触发器。
+version: ai-video-material/v1
+default_level: review
+rules:
+  - rule_id: G-MAT0
+    name: 素材镜走生成（工位本地、非破坏、可回滚）直通
+    level: auto
+    is_baseline: true
+    match:
+      object_types: [material_asset, render_job, video_asset, final_video]
+      actions: [material.write, material.prepare, material.generate, render.write]
+    when: "true"
+    note: 素材登记、画幅准备与显式生成的本地接入直通。生成前仍执行用途声明、reference_only提交方式与原有额度授权，提交/回填仍保留任务、模型与源/产物字节；成功后的地标/文字保真品质复核不再挂起或重生成。
+
+  - rule_id: G-MAT1
+    name: 素材静态直出一票否决（素材只能当生成输入）
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, video_asset, material_asset, render_job]
+      actions: [material.write, material.prepare, material.generate, material.display, render.write, render.submit, render.script.gen, portrait.render, coverwrite.render, explainerwrite.render, publish.execute]
+    when: "params.material_usage != 'generation-reference' or params.static_display == true or params.reuse_material_frame == true or params.photo_as_shot == true"
+    note: "产品所有者 2026-09-25 硬规定：素材是**渲染素材**，不是成片内容。缺用途声明（material_usage 缺失或写 direct-display/static-display/slideshow）、把素材原样或经裁切/缩放/推拉/滤镜包装后当镜头入时间线（static_display/reuse_material_frame/photo_as_shot 任一为 true）一律阻断，审批也不能放行（人无权绕过产品口径）。DSL 语义：material_usage 缺失 → 左值 undefined != 'generation-reference' 为真 → 阻断（fail-closed，缺声明按违规处理）。"
+
+  - rule_id: G-MAT2
+    name: 素材镜必须带生成溯源（无回执不算完成）
+    level: review
+    is_baseline: true
+    match:
+      object_types: [material_asset, render_job, video_asset]
+      actions: [material.write, material.generate, render.write]
+    when: "params.material_usage == 'generation-reference' and (not contains_any(params.render_task_id, [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\", \"m\", \"n\", \"o\", \"p\", \"q\", \"r\", \"s\", \"t\", \"u\", \"v\", \"w\", \"x\", \"y\", \"z\", \"A\", \"B\", \"C\", \"D\", \"E\", \"F\", \"G\", \"H\", \"I\", \"J\", \"K\", \"L\", \"M\", \"N\", \"O\", \"P\", \"Q\", \"R\", \"S\", \"T\", \"U\", \"V\", \"W\", \"X\", \"Y\", \"Z\", \"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"-\", \"_\", \".\"]) or not contains_any(params.model, [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\", \"m\", \"n\", \"o\", \"p\", \"q\", \"r\", \"s\", \"t\", \"u\", \"v\", \"w\", \"x\", \"y\", \"z\", \"A\", \"B\", \"C\", \"D\", \"E\", \"F\", \"G\", \"H\", \"I\", \"J\", \"K\", \"L\", \"M\", \"N\", \"O\", \"P\", \"Q\", \"R\", \"S\", \"T\", \"U\", \"V\", \"W\", \"X\", \"Y\", \"Z\", \"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"-\", \"_\", \".\"]) or not contains_any(params.source_material_sha256, [\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\"]) or not contains_any(params.output_sha256, [\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\"]) or params.provider_failed == true or params.render_failed == true or params.render_status in ['failed', 'error', 'cancelled'])"
+    note: 素材镜提交/回填保留生成任务、登记模型标识、源与产物哈希；这些字段缺失、null、空字符串、非字符串或 provider/render 真实失败不能作成功回执。这里只检查声明字段的存在性，实际任务作用域、64位SHA及磁盘字节由调用方处理器验证；不使用不受 DSL 支持的 null 字面量，也不以品质人审代替字节溯源。
+
+  - rule_id: G-MAT3
+    name: 成功素材镜不设地标与文字保真二检
+    level: review
+    is_baseline: true
+    match:
+      object_types: [material_asset, video_asset, final_video]
+      actions: [material.generate, render.write]
+    when: "false"
+    note: 兼容既有规则 ID 与绑定。成功生成的素材镜默认采用；地标、文字、人物或画面观感不触发二次品质复核、人审或重生成。真实提交任务、生成来源与源/产物字节溯源保留。
+
+  - rule_id: G-MAT4
+    name: 素材只作场景依据（禁止把参考图当首帧做动效）
+    level: block
+    is_baseline: true
+    match:
+      object_types: [material_asset, render_job, video_asset, final_video]
+      actions: [material.generate, render.write, render.submit, portrait.render, explainerwrite.render]
+    when: "params.reference_only != true or params.first_frame_from_reference == true or params.photo_as_first_frame == true"
+    note: 参考图的提交方式在生成前声明：reference_only=true，只作为场景依据，不提交为 first_frame；缺声明或声明当首帧时保留事前阻断。生成成功后不再抽首帧/中段做 PSNR、像素匹配或场景品质二检，不因这些质量指标重新生成。

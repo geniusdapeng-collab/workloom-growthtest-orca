@@ -1,0 +1,113 @@
+# 交付包 · 多风格变体 · 本地返修围栏包（视频经理 · 后期交付与返修工位）
+# 与 ai-video-subtitle.yml / ai-video-color.yml / ai-video-bgm.yml 同口径：默认基线、只可加严、
+# 命中取严（block > review > auto）；求值语义：匹配命中后求值 when（沙箱，禁任意代码），
+# 写类动作无命中按 default_level。
+#
+# 这一包拦的是"多版本交付 + 返修"里最贵、最不可逆的四件事：
+#   ① 请求的目标版本或真实文件缺失；
+#   ② 把字幕烧进母版（画面像素被改，之后"不要字幕"的诉求只能重剪）；
+#   ③ 返修时不做影响分析就整体重跑（把"后期能解决的事"变成"重新生成镜头"的账单）；
+#   ④ 交付不带清单/工程文件（用户选不了、事后对不了账，返修也没有输入）。
+version: ai-video-delivery/v1
+default_level: review
+rules:
+  - rule_id: G-DLV0
+    name: 交付包派生与本地返修直通
+    level: auto
+    is_baseline: true
+    match:
+      object_types: [final_video, video_asset, subtitle_track, subtitle_report, delivery_package]
+      actions: [postread.health, postread.plan, postread.impact, postread.quality, postwrite.package, postwrite.reedit, postwrite.triage, subtitlewrite.sidecar, subtitlewrite.softmux]
+    when: "true"
+    note: 本地后期默认直通。已成功生成的镜头不因版本差异、像素对比、人物、口型或增强模型评审而挂起；实际源字节、输出文件、清单与错误回执仍须记录。覆盖源文件、无证据复用和新增付费生成按相应规则处理。
+
+  - rule_id: G-DLV1
+    name: 请求产物与当前媒体的技术验收
+    level: block
+    is_baseline: true
+    match:
+      object_types: [delivery_package, final_video]
+      actions: [postwrite.package, postwrite.reedit]
+    when: "params.post_quality_failed == true or params.output_missing == true or params.output_unreadable == true"
+    note: 保留本仓请求的版本数量合同；实际缺件、完整解码失败、原生或明确目标规格不符、请求环节及真实加工证据缺失均失败。执行器出口重新检查当前字节，调用方通过标志不能替代。艺术评分不作通用硬闸；技术失败只本地返修，不自动付费重生成。
+
+
+  - rule_id: G-DLV2
+    name: 禁止覆盖源文件
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, video_asset, delivery_package]
+      actions: [postwrite.package, postwrite.reedit, subtitlewrite.softmux]
+    when: "params.overwrite_source == true or (contains_any(params.output_path, ['/', '.', '\\']) and params.output_path == params.input_path)"
+    note: 源素材只读。请求硬字幕时写新副本；burn_into_master/master_burned_in 不触发原片品质评审，实际覆盖源文件仍阻断。
+
+  - rule_id: G-DLV3
+    name: 软字幕按实际 copy 请求与元数据回读
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, subtitle_track, delivery_package]
+      actions: [subtitlewrite.softmux, postwrite.package, postwrite.reedit]
+    when: "params.reencode_video == true or params.allow_video_reencode == true"
+    note: 软字幕要求实际 -c:v copy；拒绝要求重编码的视频软轨请求。skip_verify/verify=false 不触发像素或全帧质量闸，处理完成仍记录源哈希、普通流元数据与字幕轨。
+
+  - rule_id: G-DLV4
+    name: 返修必须先做影响分析；能在本地重合成的不得走镜头重生成
+    level: block
+    is_baseline: true
+    match:
+      object_types: [delivery_package, final_video, render_job]
+      actions: [postwrite.reedit, postwrite.package]
+    when: "params.skip_impact_analysis == true or params.impact_analyzed == false or (params.requires_shot_regeneration == true and params.shot_ids_missing == true)"
+    note: 镜头生成是贵的、后期是便宜的，所以返修必须走"先分析后动手"：字幕/文案/封面/配乐/调色/转场这些能在本地重合成的一律本地做；只有点名到**画面内容**才允许重生成镜头，而且必须逐镜点名（说不出是第几个镜头就不许重跑整片）。
+
+  - rule_id: G-DLV5
+    name: 镜头重生成（花钱）人审
+    level: review
+    is_baseline: true
+    match:
+      object_types: [render_job, video_asset, delivery_package, final_video]
+      actions: [postwrite.reedit, postwrite.package, render.submit]
+    when: "params.requires_shot_regeneration == true or params.regenerate_shots == true"
+    note: 重生成镜头会烧渲染额度（与 G8 同源风险）。因此：只出计划、不自动执行；人审放行后只重跑被点名的镜头，其余镜头与全部后期层复用（复用必须带哈希证据，见 G-DLV7）。
+
+  - rule_id: G-DLV6
+    name: 交付必须带清单与工程文件
+    level: block
+    is_baseline: true
+    match:
+      object_types: [delivery_package, final_video]
+      actions: [postwrite.package, postwrite.reedit]
+    when: "params.delivery_manifest == false or params.engineering_file == false or params.skip_manifest == true"
+    note: 交付写 delivery-manifest.json 与 film-project.json，记录实际产物、源字节、处理回执和已执行配方；品质项明确未评审。缺少请求的清单与工程文件仍是交付错误。
+
+  - rule_id: G-DLV7
+    name: 「复用」必须带证据（不得声称复用却重算）
+    level: block
+    is_baseline: true
+    match:
+      object_types: [delivery_package, final_video]
+      actions: [postwrite.reedit, postwrite.package]
+    when: "params.reuse_without_evidence == true or params.claim_reuse_without_hash == true"
+    note: 返修回执里"复用了哪些层"必须能对账：复用产物给出 sha256 与 mtime 未变的证据，重算产物给出新 sha256；镜头层还要与工程文件里记录的哈希逐镜比对，不一致就如实标注"被外部改动过"。禁止把"重算了但没写清楚"包装成"复用"。
+
+  - rule_id: G-DLV8
+    name: 请求画布必须与实际输出一致
+    level: block
+    is_baseline: true
+    match:
+      object_types: [delivery_package, final_video]
+      actions: [postwrite.package, postwrite.reedit]
+    when: "params.uhd_requested == true and params.resolution_exact == false"
+    note: 以普通 ffprobe 元数据回读实际宽高，申请的导出画布必须实际产出；不评审或拒绝原始镜头分辨率，不强制调用增强模型。
+
+  - rule_id: G-DLV9
+    name: 已生成镜头不强制二次增强模型
+    level: block
+    is_baseline: true
+    match:
+      object_types: [delivery_package, final_video]
+      actions: [postwrite.package, postwrite.reedit]
+    when: "false"
+    note: 兼容既有规则 ID 与绑定；原始低分辨率镜头默认进入本地后期，按请求执行实际缩放导出并记录 source/output SHA。只有显式另行请求新生成时才走其事前授权。

@@ -1,0 +1,76 @@
+# 成片标题字幕围栏包（视频经理 · 字幕工位）
+# 与 ai-video-baseline.yml / ai-video-color.yml / ai-video-bgm.yml 同口径：默认基线、只可加严、
+# 命中取严（block > review > auto）；求值语义：匹配命中后求值 when（沙箱，禁任意代码），
+# 写类动作无命中按 default_level。
+version: ai-video-subtitle/v3
+default_level: review
+rules:
+  - rule_id: G-SUB0
+    name: 常规字幕/标题渲染直通（本地可逆动作）
+    level: auto
+    is_baseline: true
+    match:
+      object_types: [final_video, subtitle_track, subtitle_report, video_asset]
+      actions: [subtitlewrite.plan, subtitlewrite.burn, subtitlewrite.title, subtitlewrite.danmaku, subtitlewrite.sticker, subtitlewrite.karaoke, subtitlewrite.best, subtitlewrite.sidecar, subtitlewrite.softmux]
+    when: "true"
+    note: 本地字幕、标题、弹幕、贴纸、卡拉OK、sidecar 与 softmux 默认直通。默认不抽帧、测量墨迹、像素可現度、对比度或安全区投票；仍记录实际文本时间轴、字体解析、产物与源 SHA，许可、源覆盖、租户配额保留。
+
+  - rule_id: G-SUB1
+    name: 字体许可未核验需处理
+    level: review
+    is_baseline: true
+    match:
+      object_types: [subtitle_track, subtitle_report, final_video]
+      actions: [subtitlewrite.plan, subtitlewrite.burn, subtitlewrite.title, subtitlewrite.danmaku, subtitlewrite.sticker, subtitlewrite.karaoke, subtitlewrite.best, subtitlewrite.sidecar, subtitlewrite.softmux]
+    when: "params.license_reviewed == false"
+    note: 字体许可需有真实依据。已核验许可的字体替换或首次入片不触发品牌观感人审；字体路径、存在性与实际渲染失败仍由处理器如实上报。
+
+  - rule_id: G-SUB2
+    name: 覆盖原片禁止
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, video_asset]
+      actions: [subtitlewrite.burn, subtitlewrite.title, subtitlewrite.danmaku, subtitlewrite.sticker, subtitlewrite.karaoke, subtitlewrite.best, subtitlewrite.sidecar, subtitlewrite.softmux]
+    when: "params.overwrite_source == true or (contains_any(params.output_path, ['/', '.', '\\']) and params.output_path == params.input_path)"
+    note: 原片只读是硬红线：字幕一律产出新文件并进版本链（画面重编码、音轨 copy），任何覆盖原片的调用一票否决。
+
+  - rule_id: G-SUB3
+    name: 已生成镜头字幕不设像素质量闸
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, subtitle_report]
+      actions: [subtitlewrite.burn, subtitlewrite.title, subtitlewrite.danmaku, subtitlewrite.sticker, subtitlewrite.karaoke, subtitlewrite.best, subtitlewrite.sidecar, subtitlewrite.softmux]
+    when: "false"
+    note: 兼容既有规则 ID 与绑定。skip_verify、verify=false、安全区或 UI 覆盖参数不导致后期质量拦截；实际字幕编码、字体、时间轴、产物与源哈希验证始终执行。
+
+  - rule_id: G-SUB4
+    name: 单租户日字幕渲染配额熔断
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, render_job]
+      actions: [subtitlewrite.burn, subtitlewrite.title, subtitlewrite.danmaku, subtitlewrite.sticker, subtitlewrite.karaoke, subtitlewrite.best]
+    when: "context.tenant_daily_subtitle >= 60"
+    note: 保留每租户每日 60 次本地字幕渲染配额。sidecar 仅写文本、softmux 实际 copy，不计全片编码配额。配额上下文缺失仍按既有引擎阻断，不降低权限与成本约束。
+
+  - rule_id: G-SUB5
+    name: 字体许可不合规禁止入片
+    level: block
+    is_baseline: true
+    match:
+      object_types: [subtitle_track, subtitle_report]
+      actions: [subtitlewrite.plan, subtitlewrite.burn, subtitlewrite.title, subtitlewrite.danmaku, subtitlewrite.sticker, subtitlewrite.karaoke, subtitlewrite.best, subtitlewrite.sidecar, subtitlewrite.softmux]
+    when: "params.commercial_use == true and not contains_any(params.font_license, ['ofl-1.1', 'apache-2.0', 'vendor-free-commercial'])"
+    note: "商用交付只允许白名单许可（OFL-1.1 / Apache-2.0 / 厂商免费商用授权）；NC、来源不明、未登记许可一律一票否决。DSL 语义：contains_any 的 haystack 非字符串（含字段缺失）→ false → 条件成立 → 阻断，即「没登记许可」按不合规处理（fail-closed）。字体文件本身不随产品分发（OFL 单售禁止），工位按 kit/fonts-pin.json 逐文件 sha256 获取。"
+
+  - rule_id: G-SUB6
+    name: 弹幕与贴纸默认不作密度和安全区质量否决
+    level: block
+    is_baseline: true
+    match:
+      object_types: [subtitle_report, final_video, video_asset]
+      actions: [subtitlewrite.danmaku, subtitlewrite.sticker, subtitlewrite.best]
+    when: "false"
+    note: 兼容既有规则 ID 与绑定。默认保留调用方请求的内容与位置；只有显式指定排版配方时才按配方处理并记录，禁止把质量诊断当成成功镜头的二次准入条件。

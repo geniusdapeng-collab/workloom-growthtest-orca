@@ -1,0 +1,105 @@
+# 成片配乐围栏包（视频经理 · 配乐工位）
+# 与 ai-video-baseline.yml / ai-video-color.yml 同口径：默认基线、只可加严、命中取严（block > review > auto）；
+# 求值语义：匹配命中后求值 when（沙箱，禁任意代码），写类动作无命中按 default_level。
+version: ai-video-bgm/v1
+default_level: review
+rules:
+  - rule_id: G-BGM0
+    name: 常规配乐直通（本地可逆动作）
+    level: auto
+    is_baseline: true
+    match:
+      object_types: [final_video, bgm_report, video_asset, bgm_track]
+      actions: [bgmwrite.compose, bgmwrite.mix, bgmwrite.separate, bgmwrite.best]
+    when: "true"
+    note: 本地配乐默认直通，保留原始音轨并按指定配方处理一次；不做响度、人声、可闻度、音质评分或质量触发重试。源覆盖、租户配额、版权和在线取源授权规则保留。
+
+  - rule_id: G-BGM1
+    name: 曲目许可未核验需处理
+    level: review
+    is_baseline: true
+    match:
+      object_types: [bgm_report, final_video, bgm_track]
+      actions: [bgmwrite.mix, bgmwrite.best]
+    when: "params.license_reviewed == false"
+    note: 曲目许可需有真实依据。已核验许可的主题曲替换不触发观感人审，来源与署名仍随产物记录。
+
+  - rule_id: G-BGM2
+    name: 覆盖原片禁止
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, video_asset]
+      actions: [bgmwrite.mix, bgmwrite.compose, bgmwrite.best]
+    when: "params.overwrite_source == true or (contains_any(params.output_path, ['/', '.', '\\']) and params.output_path == params.input_path)"
+    note: 原片只读是硬红线：配乐一律产出新文件并进版本链（视频轨 copy 不改画面），任何覆盖原片的调用一票否决。
+
+  - rule_id: G-BGM3
+    name: 原声保留由显式请求决定
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, bgm_report]
+      actions: [bgmwrite.mix, bgmwrite.best]
+    when: "(params.policy == 'music-only' or params.mute_dialogue == true or params.remove_vocals_full == true) and params.allow_discard_original != true"
+    note: 默认保留原声。明确丢弃原声时必须声明 allow_discard_original=true；skip_verify/verify=false 不触发音质复检或二次准入，实际混音与源字节回执始终执行。
+
+  - rule_id: G-BGM4
+    name: 单租户日配乐配额熔断
+    level: block
+    is_baseline: true
+    match:
+      object_types: [final_video, render_job]
+      actions: [bgmwrite.mix, bgmwrite.best, bgmwrite.compose]
+    when: "context.tenant_daily_bgm >= 40"
+    note: 每租户每日 40 次配乐上限（含作曲/混音/择优），超限熔断并告警；上调须人审（工位产能与成本保护）。
+
+  - rule_id: G-BGM5
+    name: 版权不合规禁止入片
+    level: block
+    is_baseline: true
+    match:
+      object_types: [bgm_track, bgm_report]
+      actions: [bgmwrite.mix, bgmwrite.best]
+    when: "params.commercial_use == true and not contains_any(params.track_license, ['cc0-1.0', 'cc-by-4.0', 'cc-by-sa-4.0', 'royalty-free', 'workloom-self-generated'])"
+    note: "商用交付只允许 CC0 / CC BY / CC BY-SA / 明确可商用的免版税曲目；NC/ND/未标注一律一票否决（自算作曲属本仓产物，许可为 workloom-self-generated，命中白名单豁免）。DSL 语义：contains_any 的 haystack 非字符串（含字段缺失）→ false → 条件成立 → 阻断，即「没登记许可」按不合规处理（fail-closed）。"
+
+  - rule_id: G-BGM6
+    name: 在线取源首次启用 / 新曲源必审
+    level: review
+    is_baseline: true
+    match:
+      object_types: [bgm_track, bgm_report]
+      actions: [bgmwrite.fetch, bgmwrite.best]
+    when: "params.new_provider == true or params.provider_reviewed == false"
+    note: 首次启用某个在线曲源（Jamendo / Freesound / Mubert / 客户自建索引）或更换 provider 时，须人审确认授权范围、商用口径与署名义务；已核验过的 provider 复用自动放行（params.provider_reviewed=true）。
+
+  - rule_id: G-BGM7
+    name: 未登记曲源 / 非 http(s) 取源禁止
+    level: block
+    is_baseline: true
+    match:
+      object_types: [bgm_track, bgm_report]
+      actions: [bgmwrite.fetch]
+    when: "params.allow_unlicensed_source == true or params.unregistered_source == true or params.url_scheme_ok == false"
+    note: 在线取源只允许已登记 provider 与客户自建索引（generic-http），且只接受 http(s)；任何"未知域/绕过鉴权/允许未授权源"的调用一票否决。连接器层同时做协议校验与体积上限（双保险）。
+
+  - rule_id: G-BGM8
+    name: 曲库打标必须声明许可 / 不许覆盖既有曲库
+    level: block
+    is_baseline: true
+    match:
+      object_types: [bgm_track, bgm_report, video_asset]
+      actions: [bgmwrite.tag, bgmwrite.library]
+    when: "params.license_declared == false or params.license_ok == false or params.overwrite_existing == true or params.out_dir_inside_source == true"
+    note: 打标是把外部素材**写进可交付曲库**的动作，两道硬闸：① 没有许可声明（或声明的许可不在可商用白名单）一票否决——来源不明的音频不许入册；② 目标目录已有曲库索引（tracks.json）而调用未显式 allow_overwrite=true 一票否决，避免一次误调用冲掉客户积累的曲库；③ 输出目录落在素材目录内部（会把索引混进素材包）同样阻断。连接器层（bgmwrite.tag / bgmwrite.library 的 rebind·pack）对这三条做同等校验，双保险。
+
+  - rule_id: G-BGM9
+    name: 低置信标签只记录诊断不作后期准入
+    level: review
+    is_baseline: true
+    match:
+      object_types: [bgm_track, bgm_report]
+      actions: [bgmwrite.tag]
+    when: "false"
+    note: 兼容既有规则 ID 与绑定。低置信标签与候选信息如实记录，不要求人耳质量复核后才能采用成功镜头；曲目版权与取源授权仍由相应规则约束。

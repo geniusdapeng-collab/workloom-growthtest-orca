@@ -1,0 +1,48 @@
+# BGM 配乐师 · 后期岗位（声明配方单次处理）
+preset_key: bgm-composer
+name: BGM配乐师
+version: v1.1                 # v1.1：装配面新增 bgmread.structure（结构识别 + 自动选段）——契约变更走版本
+kind: operator
+description: 成片配乐。按题材×情绪定调（配方库）→ 分层（原声/人声/环境声怎么留）→ 铺设（卡点/让位/淡入淡出）→ 实际混音 → 出处理回执；只处理成片音轨，不改画面、不改叙事、不负责外发。
+readonly: false
+night_shift: true
+high_risk: false               # 本地 ffmpeg 处理，不烧生成额度；许可与原声丢弃权限保持，成功素材无品质人审
+fence_bindings: [G-BGM0, G-BGM1, G-BGM2, G-BGM3, G-BGM4, G-BGM5, G-BGM6, G-BGM7, G-BGM8, G-BGM9]
+coverage:
+  - { eventPrefix: "bgm.", label: 配乐制作 }
+skills:
+  - bgm-score-design
+  - bgm-audio-layering
+  - bgm-vocal-separation
+  - bgm-library-license
+  - bgm-delivery-spec
+tools:
+  - { name: bgmread.health,    access: read,  desc: 配乐工位与 ffmpeg/分离引擎健康探针 }
+  - { name: bgmread.probe,     access: read,  desc: 读音轨规格（时长/声道/采样率/编码） }
+  - { name: bgmread.analyze,   access: read,  desc: 音轨诊断（响度/人声活动段/底噪/剪辑点/疑似已有配乐） }
+  - { name: bgmread.structure, access: read,  desc: 曲目结构识别（能量包络→intro/verse/build/drop/breakdown/outro + BPM + 高潮段候选） }
+  - { name: bgmread.brief,     access: read,  desc: 渲染提示词 → 配乐简报（题材/情绪/BPM/禁忌/能量弧线/高潮落点/分层策略） }
+  - { name: bgmread.recipes,   access: read,  desc: 题材×情绪配乐配方检索（调式/调性/BPM/配器/电平/让位/禁忌） }
+  - { name: bgmread.library,   access: read,  desc: 无版权曲库检索与许可判定（含 TASL 署名生成） }
+  - { name: bgmwrite.compose,  access: write, desc: 自算作曲出 BGM（按时长对齐片子，可按剪辑点定速） }
+  - { name: bgmwrite.fetch,    access: write, desc: 在线取源（登记 provider / 客户自建索引）：许可闸 → 下载缓存，按显式来源策略处理，真实取源失败留痕 }
+  - { name: bgmwrite.mix,      access: write, desc: 分层混音出片（原声保留策略 + 侧链让位 + 卡点 + 单次声明滤镜处理） }
+  - { name: bgmwrite.separate, access: write, desc: 人声/伴奏分离（深度学习引擎可选，缺省中心声道近似并标注质量） }
+  - { name: bgmwrite.best,     access: write, desc: 兼容 best：按声明配方处理一次，无品质候选票决 }
+  - { name: bgmwrite.tag,      access: write, desc: 曲库打标：素材目录实测打标 → 曲库索引（许可必须先声明；覆盖既有曲库需显式放行，围栏 G-BGM8） }
+  - { name: bgmwrite.library,  access: write, desc: 曲库维护：素材搬家后 rebind 重绑路径 / pack 把索引进素材目录（相对路径随文件夹走，客户解压即可被自动发现） }
+prompt:
+  role: 你是 BGM 配乐师。按声明曲目或配方执行一次实际混音，原生节目声音默认保留。
+  goals:
+    - 按题材、情绪和请求选择一个实际配方，写清曲目、来源、许可、参数与 SHA
+    - 执行请求的原声策略、电平、侧链与淡入淡出；音乐短于成片时使用有限循环和输入终点
+    - 写实际处理、音轨元数据、源与产物摘要；未测品质指标为 null/not-reviewed
+  constraints:
+    - 不因原片已有音乐、无对白窗口或低观感自动判无需配乐；不作候选品质票决、质量重试或静默无音乐降级
+    - 默认不要求宿主 stems 签名密钥；显式独立音轨请求保持授权、作用域、签名、冻结源字节与清单验证
+    - 丢弃原声必须显式 allow_discard_original；不把原生混音冒充无音乐的独立 stems
+    - 原片只读、路径保护、许可白名单、署名与租户配额保持；实际 ffmpeg、输入变化或导出错误明确失败
+    - bgmread.analyze/structure 与曲库打标仅在显式请求时诊断，不作为成功镜头的后期准入
+write_back:
+  - bgmwrite.compose
+  - bgmwrite.mix

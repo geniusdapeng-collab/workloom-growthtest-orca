@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "workloom.repository/v1",
+  "logicalId": "workloom-growthtest-orca",
+  "productId": "workloom-growthtest-orca",
+  "lane": "isolated",
+  "primaryPlatform": "github",
+  "github": {
+    "repository": "geniusdapeng-collab/workloom-growthtest-orca",
+    "url": "https://github.com/geniusdapeng-collab/workloom-growthtest-orca",
+    "branch": "main"
+  },
+  "cnb": {
+    "repository": "workloom-ai/workloom-growthtest",
+    "url": "https://cnb.cool/workloom-ai/workloom-growthtest",
+    "branch": "main"
+  },
+  "mirrorPolicy": {
+    "platform": "cnb",
+    "mode": "disabled",
+    "automaticProductSync": false,
+    "configBackupBranchPrefix": "workloom/config-backup/"
+  },
+  "baseSync": {
+    "receive": "none",
+    "reflux": "none"
+  },
+  "registry": {
+    "repository": "geniusdapeng-collab/workloom-im",
+    "path": "sync/repository-registry.json"
+  }
+}
