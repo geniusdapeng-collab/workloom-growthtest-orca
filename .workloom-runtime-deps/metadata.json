@@ -68,7 +68,7 @@
     },
     {
       "path": "product.manifest.json",
-      "sha256": "2a3be9398f7c869dc3f6b986c1f53f545dfabcdd1b44e910865e201dfac7aa0c"
+      "sha256": "e4995cdee13e8da64c3767809f21f16c50caedc0899047b306625f0cce80e5f1"
     },
     {
       "path": "scripts/pack-nm-merge.mjs",

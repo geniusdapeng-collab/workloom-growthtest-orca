@@ -9,7 +9,7 @@
   "demoWorkspaceSlug": "geo-growth",
   "demoMemberNo": "MEM-G01",
   "release": {
-    "appId": "com.geniusdapeng.workloomgrowth.orca",
+    "appId": "com.geniusdapeng.workloomgrowthtest.orca",
     "channel": "stable",
     "artifactPrefix": "WorkLoom Growthtest ORCA",
     "website": "apps/site"
