@@ -3,7 +3,8 @@ export interface GenerationBins { ffmpeg: string; ffprobe: string }
 export interface GenerationCheck { kind: string; hard: boolean; ok: boolean; detail?: unknown }
 export interface GenerationQualityReport {
   schemaVersion: string; phase: string; passed: boolean; checks: GenerationCheck[];
-  assets: Array<{ id: string; path: string; sha256: string; media: string; decoded: boolean; passed: boolean }>;
+  assets: Array<{ id: string; path: string; sha256: string; media: string; decoded: boolean; passed: boolean;
+    audioMeasurement?: { integratedLufs: number | null; truePeakDbtp: number | null; windowSec: number | null; withinTarget: boolean } }>;
   artisticQualityReviewed: false; paidCalls: 0; [key: string]: unknown;
   generationQuality: { schemaVersion: 'workloom.generation-quality/v1'; scope: 'master' | 'delivery'; sourceCount: number;
     processingCount: number; requestedVariants: string[]; currentFileInspection: true; manifestSha256: string };
