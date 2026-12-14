@@ -340,20 +340,20 @@ test("a missing previously issued original fails instead of silently entering a 
   assert.equal(existsSync(f.receipt), true);
 }));
 
-async function unusualCompletedFixture(options: { audio?: boolean; nominalSeconds?: number; videoFrames?: number; tailMarker?: boolean; providerCanvas?: boolean; dialogue?: boolean } = {}) {
+async function unusualCompletedFixture(options: { native480?: boolean; audio?: boolean; nominalSeconds?: number; videoFrames?: number; tailMarker?: boolean; providerCanvas?: boolean; dialogue?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "standard-raw-completed-"))), projectId = "MOCK-RAW-COMPLETED";
   const nominalSeconds = options.nominalSeconds ?? 10, videoFrames = options.videoFrames ?? 241, actualSeconds = videoFrames / 24;
-  const bytes = Buffer.from(JSON.stringify({ projectId, title: "原片后期", durationSeconds: nominalSeconds, aspect: "9:16", resolution: options.providerCanvas ? "provider-original" : "720p", fps: 24,
+  const bytes = Buffer.from(JSON.stringify({ projectId, title: "原片后期", durationSeconds: nominalSeconds, aspect: "9:16", resolution: options.native480 ? "480p" : options.providerCanvas ? "provider-original" : "720p", fps: 24,
     shots: [{ shotId: "S1", duration: nominalSeconds, scene: "已生成的原镜头", action: "保留原镜头",
       dialogue: options.dialogue === false ? [] : [{ speaker: "原片", text: options.audio ? "原片原声" : "原片无声" }] }] }));
   const submitted = await freezeOriginalSubmission({ productionRoot: root, projectId, bytes });
   const clips = join(root, "clips", projectId); mkdirSync(clips, { recursive: true });
-  const sourceFilter = options.providerCanvas ? "color=c=blue:s=144x256:r=24" : "color=c=black:s=162x122:r=24";
-  const videoFilter = [options.providerCanvas ? "null" : "crop=161:121:exact=1", ...(options.tailMarker ? [`drawbox=color=red:t=fill:enable='gte(t,${actualSeconds - 0.25})'`] : [])].join(",");
+  const sourceFilter = options.native480 ? "color=c=green:s=480x854:r=24" : options.providerCanvas ? "color=c=blue:s=144x256:r=24" : "color=c=black:s=162x122:r=24";
+  const videoFilter = [options.native480 || options.providerCanvas ? "null" : "crop=161:121:exact=1", ...(options.tailMarker ? [`drawbox=color=red:t=fill:enable='gte(t,${actualSeconds - 0.25})'`] : [])].join(",");
   const raw = join(clips, "S1.mp4"), result = spawnSync(ffmpeg, ["-v", "error", "-nostdin", "-n", "-f", "lavfi", "-i", sourceFilter,
     ...(options.audio ? ["-f", "lavfi", "-i", `sine=frequency=733:sample_rate=48000:duration=${actualSeconds}`] : []),
     "-map", "0:v:0", ...(options.audio ? ["-map", "1:a:0", "-c:a", "aac", "-ar", "48000", "-ac", "2"] : ["-an"]),
-    "-vf", videoFilter, "-frames:v", String(videoFrames), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", options.providerCanvas ? "yuv420p" : "yuv444p", raw],
+    "-vf", videoFilter, "-frames:v", String(videoFrames), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", options.native480 || options.providerCanvas ? "yuv420p" : "yuv444p", raw],
   { encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);
   const accepted = join(root, "logs", projectId, "accepted-tasks"); mkdirSync(accepted, { recursive: true });
@@ -676,3 +676,27 @@ test.each([
     assert.equal(hash(readFileSync(f.raw)), f.rawSha256); assert.equal(readFileSync(f.oldPrompt, "utf8"), "IMMUTABLE HISTORICAL PROMPT"); assert.equal(existsSync(join(f.root, "logs", f.projectId, "accepted-tasks", "S2.json")), false);
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 }, 90_000);
+
+test("480p accepts frozen native originals only in explicit local assembly; generation and enhancement stay blocked", async () => {
+  const f = await unusualCompletedFixture({ native480: true, videoFrames: 48, nominalSeconds: 2, audio: true });
+  try {
+    const source = join(f.root, "source.json"), output = join(f.root, "out");
+    writeFileSync(source, f.bytes);
+    const args = ["--shots", source, "--work-dir", f.root, "--out", output, "--keys-file", join(f.root, "missing.env"),
+      "--assembly-mode", "post-only", "--assembly-reason", "原生测试素材仅离线后期合成使用", "--no-open-with-cover"];
+    for (const invalid of [["--stages", "videos"], ["--stages", "compose", "--quality", "uhd"]]) {
+      const rejected = call([...args, ...invalid]);
+      assert.notEqual(rejected.status, 0);
+      assert.match(rejected.stderr, /NATIVE_480_POST_ONLY|NATIVE_480_EXPORT_CONFLICT/);
+    }
+    const plain = call([...args.slice(0, 8), "--stages", "compose"]);
+    assert.notEqual(plain.status, 0); assert.match(plain.stderr, /不支持 480p/);
+    const result = call([...args, "--stages", "compose,master"]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const pointer = JSON.parse(readFileSync(join(output, "current.json"), "utf8"));
+    const summary = JSON.parse(readFileSync(join(pointer.releaseDir, `${f.projectId}-delivery-manifest.json`), "utf8"));
+    assert.deepEqual(summary.generationQuality.resolution, [480, 854]);
+    assert.equal(summary.generationQuality.artifacts.find((row: { id: string }) => row.id === "master").fps, 24);
+    assert.equal(hash(readFileSync(f.raw)), f.rawSha256);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+}, 120000);

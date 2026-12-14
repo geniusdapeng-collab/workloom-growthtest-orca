@@ -3972,7 +3972,7 @@ uninstall();
 console.log("RESULT " + JSON.stringify({ errors, counters }));
 `));
     expect(result.errors).toEqual([]);
-    expect(result.counters).toEqual({ fusion: 3, checkpoints: 3, llm: 0, timing: 3 });
+    expect(result.counters).toEqual({ fusion: 3, checkpoints: 3, llm: 3, timing: 3 });
   }, 90_000);
 
   it("第二次独立外调保留其单次超时，原 agent 服务引用未被改写", () => {
@@ -4036,7 +4036,8 @@ for (const source of ["getter", "option"]) {
  let left = 120000;
  const real = new PromptFusionAgent({ semanticRefinement: false, llmMaxRetries: 1 });
  const alt = { reasonStructured: async () => { altCalls++; return { success: true, data: { picks: [] } }; } };
- real._getLLMEngine = () => ({ reasonStructured: async () => {
+ real._getLLMEngine = () => ({ reasonStructured: async (text) => {
+  if (!String(text).includes("摄影技能的原始场景。")) return { success: true, data: { picks: [] } };
   mainCalls++; left = 0; return { success: false, error: "offline-budget-fixture", type: "NETWORK", retryable: false };
  } });
  if (source === "getter") real._getAltLLMEngine = () => alt;

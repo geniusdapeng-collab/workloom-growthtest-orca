@@ -210,7 +210,10 @@ const ASPECT = arg("--aspect", typeof sourceDocument.aspect === "string" ? sourc
  */
 const REQUESTED_RESOLUTION = arg("--resolution", typeof sourceDocument.resolution === "string" ? sourceDocument.resolution : "1080p");
 const QUALITY_ARG = arg("--quality", "");
-if (!["720p", "1080p", "2160p"].includes(REQUESTED_RESOLUTION)) {
+const NATIVE_POST_480 = REQUESTED_RESOLUTION === "480p" && arg("--assembly-mode", "") === "post-only";
+if (NATIVE_POST_480 && (QUALITY_ARG === "uhd" || flag("--enhance") || arg("--enhance-engine-dir", "")))
+  throw new Error("NATIVE_480_EXPORT_CONFLICT: preserve the supplied 480p canvas");
+if (!NATIVE_POST_480 && !["720p", "1080p", "2160p"].includes(REQUESTED_RESOLUTION)) {
   throw new Error(`--resolution 不支持 ${REQUESTED_RESOLUTION}（可选 720p / 1080p / 2160p）`);
 }
 if (QUALITY_ARG && !["hd", "uhd"].includes(QUALITY_ARG)) {
@@ -234,17 +237,18 @@ function publicDeliveryPath(path: string): string {
   }
   return join(PUBLIC_RELEASE_DIR, rel);
 }
-/** 以短边为 720/1080/2160，四种交付画幅用同一个推导口径。 */
+/** Only local post assembly accepts 480p. Its initial canvas is checked against the input before editing. */
 function dimensionsFor(aspect: string, resolution: string): { width: number; height: number } {
   const shortEdge = Number(resolution.replace(/p$/, ""));
   const ratio: Record<string, [number, number]> = {
     "9:16": [9, 16], "16:9": [16, 9], "1:1": [1, 1], "4:5": [4, 5]
   };
   const pair = ratio[aspect];
-  if (!pair || ![720, 1080, 2160].includes(shortEdge)) {
+  if (!pair || ![720, 1080, 2160].includes(shortEdge) && !(NATIVE_POST_480 && shortEdge === 480)) {
     throw new Error(`不支持画幅/分辨率组合：${aspect} ${resolution}`);
   }
   const [x, y] = pair;
+  if (shortEdge === 480) return { width: 2 * Math.round(240 * x / Math.min(x, y)), height: 2 * Math.round(240 * y / Math.min(x, y)) };
   const width = Math.round(shortEdge * x / Math.min(x, y));
   const height = Math.round(shortEdge * y / Math.min(x, y));
   if (width % 2 !== 0 || height % 2 !== 0) throw new Error(`编码尺寸必须为偶数：${width}x${height}`);
@@ -511,6 +515,11 @@ const SUBTITLE_MODE = (() => {
 
 const VALID_STAGES = new Set(["cine-kb", "continuity", "micromotion", "spec", "plates", "material-gen", "videos", "voice", "compose", "color", "subtitle", "danmaku", "bgm", "sfx", "cover", "mux", "master", "deliver", "revise"]);
 for (const stage of STAGES) if (!VALID_STAGES.has(stage)) throw new Error(`UNKNOWN_STAGE: ${stage}`);
+if (NATIVE_POST_480) {
+  const local = new Set(["compose", "color", "subtitle", "danmaku", "bgm", "sfx", "cover", "mux", "master", "deliver"]);
+  if (![...STAGES].some(stage => ["compose", "master", "deliver"].includes(stage)) || [...STAGES].some(stage => !local.has(stage)))
+    throw new Error("NATIVE_480_POST_ONLY: explicitly select local composition and post stages only");
+}
 if (STAGES.has("deliver")) STAGES.add("master");
 /**
  * post-only 组装**必须**过字段规范闸（T-2026-0930-0015）。
@@ -567,6 +576,9 @@ function pinGenerationSources(files: string[], ids: string[]): void {
     catch (error) { throw new Error(`COMPOSE_SOURCE_TIMELINE_UNREADABLE: ${ids[index]}: ${error instanceof Error ? error.message : String(error)}`); }
   });
   const native: [number, number] = [Math.max(...facts.map(row => row.width)), Math.max(...facts.map(row => row.height))];
+  if (NATIVE_POST_480 && facts.some(row => row.width !== OUTPUT_SIZE.width || row.height !== OUTPUT_SIZE.height
+    || Math.abs(row.fps - FPS) > 0.001))
+    throw new Error("NATIVE_480_SOURCE_MISMATCH: native dimensions and frame rate must match each provided shot");
   generationNativeResolution = native;
   if (!process.argv.includes("--resolution") && !process.argv.includes("--quality")) {
     // 4:2:0 export needs even axes. Pad upward by at most one pixel, never shrink the native picture.
@@ -590,13 +602,13 @@ function generationRequirements(hasVariants = false, hasGradedVariants = false):
 function generationArtifacts(scope: "master" | "delivery", masterFile: string,
   variants: Array<{ id: string; path: string; gradeProfile: string | null; gradeIntensity?: number; gradeLut?: string | null; colorSourceSha256?: string; colorDecision?: ContentColorDecision; cover?: { path: string; sha256: string } | null; bgm?: unknown }> = [],
   sidecars: string[] = []): Array<Record<string, any>> {
-  const requested = ["transitions", ...(STAGES.has("color") && COLOR_MODE !== "preserve" ? ["color"] : []),
+  const requested = ["transitions", ...(publicationNeedsCover ? ["cover"] : []), ...(STAGES.has("color") && COLOR_MODE !== "preserve" ? ["color"] : []),
     ...(subtitleBurnRequired ? ["subtitles"] : []),
     ...(DANMAKU_ENABLED && STAGES.has("danmaku") ? ["danmaku"] : []), ...(bgmManifestInfo?.layer === "on" ? ["bgm"] : [])];
   const artifacts: Array<Record<string, any>> = [{ id: "master", path: masterFile, media: "video", role: "master", requiredStages: requested, ...(COLOR_MODE === "preserve" ? { expectedColorCount: 0 } : {}), fps: FPS, durationSeconds: expectedMasterSeconds }];
   for (const variant of variants) {
     artifacts.push({ id: `variant:${variant.id}`, path: variant.path, media: "video", role: "variant",
-      requiredStages: ["transitions", ...(variant.gradeProfile === null ? [] : ["color"]), ...(variant.bgm ? ["bgm"] : [])],
+      requiredStages: ["transitions", ...(publicationNeedsCover ? ["cover"] : []), ...(variant.gradeProfile === null ? [] : ["color"]), ...(variant.bgm ? ["bgm"] : [])],
       expectedColorCount: variant.gradeProfile === null ? 0 : 1,
       ...(variant.gradeProfile === null ? {} : { expectedColorProfile: variant.gradeProfile, expectedColorLut: variant.gradeLut ?? null,
         expectedColorIntensity: variant.gradeIntensity, expectedColorInputSha256: variant.colorSourceSha256 }), fps: FPS });
@@ -630,6 +642,8 @@ const completedOriginals = !DRY_RUN ? await adoptCompletedOriginalRenders({ prod
 const completedByShot = new Map(completedOriginals.map(original => [original.shotId, original]));
 const ALL_RENDERED_LOCALLY = Array.isArray(sourceDocument.shots) && sourceDocument.shots.every(shot => completedByShot.has(String(shot.shotId)));
 const PRE_RENDER_STAGES = ["cine-kb", "continuity", "micromotion", "spec", "plates", "material-gen", "videos"];
+if (NATIVE_POST_480 && !ALL_RENDERED_LOCALLY)
+  throw new Error("NATIVE_480_ORIGINALS_REQUIRED: the frozen original set must be complete before local post");
 if (ALL_RENDERED_LOCALLY) {
   for (const stage of PRE_RENDER_STAGES) STAGES.delete(stage);
   log(`成功渲染素材 ${completedByShot.size} 镜均已按实际任务和原字节采用；直接正式后期，无重复预生产或付费提交`);
@@ -5368,7 +5382,6 @@ function coverCompositionForPlan(requestedHero: string, plan: CoverPlan, backgro
     personEnabled: plan.person.enabled });
 }
 if (STAGES.has("cover") && existsSync(colored)) {
-  rememberInputs("cover", [colored]);
   const started = Date.now();
   const platform = arg("--platform", "抖音/快手");
   /**
@@ -5591,11 +5604,17 @@ if (STAGES.has("cover") && existsSync(colored)) {
   };
   const coverDesignMode = arg("--cover-design", "agent");
   const fallbackHeadline = arg("--cover-hook", shotlist.title ?? "封面");
-  const deterministicCoverPlan = (): CoverPlan => fallbackCoverPlan(designInput, {
-    headline: fallbackHeadline,
-    heroShotId: fallbackBackground.shotId,
-    personShotId: personShotFor(fallbackBackground.shotId)?.shotId
-  });
+  const deterministicCoverPlan = (): CoverPlan => {
+    const candidate = fallbackCoverPlan(designInput, {
+      headline: fallbackHeadline,
+      heroShotId: fallbackBackground.shotId,
+      personShotId: personShotFor(fallbackBackground.shotId)?.shotId
+    });
+    // A poem is identified by its title. Keep any expressly requested subtitle intact.
+    if (/古诗|诗词|唐诗|宋词|诗歌|poetry/i.test([COVER_THEME_ARG, shotlist.title, coverBrief?.goal].join(" "))
+        && !designInput.brief?.coverSubline?.trim()) return { ...candidate, subline: undefined };
+    return candidate;
+  };
   /**
    * 封面文案红线（2026-10-09 产品所有者口径）：模型不得把**模特/真人的姓名**写进封面；
    * 需要名字只能由调用方在 `brief.coverSubline` 显式给出。
@@ -5702,11 +5721,23 @@ if (STAGES.has("cover") && existsSync(colored)) {
    *   `landmark` 版（默认）：地标取满幅做底，人物走右下卡片。
    */
   let heroShot = shots.find(shot => shot.shotId === composition.heroShotId) ?? bgShot;
-  let heroAt = heroShot.shotId === bgShot.shotId ? bgAt : 1.0;
+  const coverTime = (shot: ShotCard, at: number): number => {
+    const start = shotAt(shot.shotId), index = shots.findIndex(s => s.shotId === shot.shotId);
+    const end = Math.min(CUT_GRID[index] ?? masterSeconds, masterSeconds, start + Number(shot.duration ?? 5));
+    if (index < 0 || !Number.isFinite(at) || !(end > start)) throw new Error("COVER_SHOT_CLOCK_INVALID");
+    return Math.max(start, Math.min(start + at, end - 1 / FPS));
+  };
+  const heroTime = coverTime(heroShot, heroShot.shotId === bgShot.shotId ? bgAt : 1.0);
+  const heroAt = heroTime - shotAt(heroShot.shotId);
+  const design = { schema: "film.cover/v1", plan, designVia, platform: coverSpec.id, canvas: [CW, CH],
+    heroShotId: heroShot.shotId, heroTime, sourceSha256: sha256FileSync(colored) };
+  const requestFile = join(coverDir, `request-${randomUUID()}.json`);
+  writeFileSync(requestFile, JSON.stringify(design), { flag: "wx" });
+  rememberInputs("cover", [colored, requestFile]);
   const bgFrameA = join(coverDir, "bg-frame-a.png");
   const bgFrameB = join(coverDir, "bg-frame-b.png");
-  run(FFMPEG, ["-y", "-ss", (shotAt(heroShot.shotId) + heroAt).toFixed(2), "-i", colored, "-frames:v", "1", bgFrameA]);
-  run(FFMPEG, ["-y", "-ss", (shotAt(heroShot.shotId) + heroAt).toFixed(2), "-i", colored, "-frames:v", "1", bgFrameB]);
+  run(FFMPEG, ["-y", "-ss", heroTime.toFixed(6), "-i", colored, "-frames:v", "1", bgFrameA]);
+  run(FFMPEG, ["-y", "-ss", heroTime.toFixed(6), "-i", colored, "-frames:v", "1", bgFrameB]);
   /**
    * 标题带压暗用**多层薄带**拼渐变（2026-09-25 真机二次修正）：
    * 上一版用两层厚带（0.32 + 0.16）→ 监制一眼看出"两条贯穿全宽的硬接缝"，判为合成残留。
@@ -5774,8 +5805,8 @@ if (STAGES.has("cover") && existsSync(colored)) {
       : Math.max(0.5, Math.min(Number(insetShot.duration ?? 5) - 0.4, plan.person.atSec ?? 1.0));
     const personFrame = join(coverDir, "person-frame.png");
     /** 取帧时刻夹在母版内（越界会让 ffmpeg 产出空文件，下一步直接崩） */
-    const insetTime = Math.max(0.05, Math.min(Math.max(0.1, masterSeconds - 0.12), shotAt(insetShot.shotId) + insetAt));
-    run(FFMPEG, ["-y", "-ss", insetTime.toFixed(2), "-i", colored, "-frames:v", "1", personFrame]);
+    const insetTime = coverTime(insetShot, insetAt);
+    run(FFMPEG, ["-y", "-ss", insetTime.toFixed(6), "-i", colored, "-frames:v", "1", personFrame]);
     /**
      * 人物层：**无边框 + 四边柔化**的软嵌入（2026-09-25 三次复核后的定稿）。
      * 演进过程（都是真机监制打回的意见）：定妆照抠像 → 会掉脸留光晕；白细边矩形卡 → "贴纸感/白底抠图"；
@@ -5922,7 +5953,7 @@ if (STAGES.has("cover") && existsSync(colored)) {
     degraded: verdict.degraded || designVia === "fallback", attempt: 1, ms: Date.now() - started,
     artifact: existsSync(coverPng) ? coverPng : null,
     evidence: {
-      designVia, plan, hook: plan.headline.replace(/\n/g, " "), font: plan.typography.fontId,
+      design, designVia, plan, hook: plan.headline.replace(/\n/g, " "), font: plan.typography.fontId,
       qualityReviewPerformed: false, materialUsePolicy: "default-use",
       composition: { ...composition, requestedHero: COVER_REQUESTED_HERO, heroShotId: heroShot.shotId, insetEnabled,
         insetShotId: insetEnabled ? insetShot?.shotId ?? null : null },
@@ -6247,7 +6278,7 @@ if (STAGES.has("deliver") && !DRY_RUN && (QUALITY !== "uhd" || masterApprovedFor
       keywords: ["黄昏", "夕", "落日", "灯", "夜", "暖", "运河"], accent: "#FFB86B" },
     "cool-tech": { label: "冷调技术", audienceTag: "城市夜景", fontId: "source-han-heavy", second: "夜色另一面",
       keywords: ["夜", "灯", "天际线", "高楼", "桥", "水面", "现代"], accent: "#6FD3FF" },
-    "punchy-social": { label: "社交高对比", audienceTag: "城市快剪", fontId: "smiley-sans", second: "高能 60 秒",
+    "punchy-social": { label: "社交高对比", audienceTag: "城市快剪", fontId: "smiley-sans", second: "动静之间",
       keywords: ["雪", "市井", "街", "吃", "人", "集市", "烟火"], accent: "#FF5A5F" }
   };
   const styleCoverGrade: Record<string, string> = {
@@ -6388,7 +6419,8 @@ ${shotLines}
     if (shotIndex < 0) throw new Error(`VARIANT_COVER_SHOT_MISSING: ${styleId} → ${style.shotId}`);
     const start = shotIndex === 0 ? 0 : (CUT_GRID[shotIndex - 1] ?? shots.slice(0, shotIndex).reduce((sum, s) => sum + Number(s.duration ?? 5), 0));
     const duration = Number(shots[shotIndex]!.duration ?? 4);
-    const at = Math.min(Math.max(0.2, style.atSec), Math.max(0.2, duration - 0.2));
+    const at = Math.max(0, Math.min(style.atSec, duration - 1 / FPS,
+      (CUT_GRID[shotIndex] ?? start + duration) - start - 1 / FPS));
     const target = join(OUT_DIR, `${PROJECT}-cover-${styleId}.png`);
     const headLines = style.headline.split("\n").slice(0, 2);
     const headSize = Math.round(SCH * 0.075);
@@ -6418,10 +6450,14 @@ ${shotLines}
       filters.push(`drawtext=fontfile='${fontFile}':text=${escapeDrawtextText(style.badge)}:expansion=none:fontsize=${badgeSize}`
         + `:fontcolor=white@0.92:borderw=2:bordercolor=black@0.5:x=${left}:y=${badgeY}`);
     }
-    run(FFMPEG, ["-v", "error", "-y", "-ss", String((start + at).toFixed(3)), "-i", masterPath,
+    const token = generationQuality.begin("cover", `variant-cover-${styleId}`, [masterPath], {
+      mode: "variant-cover", request: { variantId: styleId, style, atSeconds: start + at, canvas: [SCW, SCH] },
+    });
+    run(FFMPEG, ["-v", "error", "-y", "-ss", String((start + at).toFixed(6)), "-i", masterPath,
       "-vf", filters.join(","), "-frames:v", "1", target]);
     const info = probe(target);
     if (Number(info.width) !== SCW || Number(info.height) !== SCH) throw new Error(`VARIANT_COVER_CANVAS_INVALID: ${styleId} → ${info.width}x${info.height}`);
+    generationQuality.finish(token, { outputs: [target], execution: { tool: FFMPEG, exitCode: 0, qualityReviewPerformed: false } });
     log(`  风格封面 ${styleId}（${style.via}）：${style.headline.replace(/\n/g, " / ")} · ${style.fontId} · ${style.shotId}@${style.atSec}s`);
     return { path: target, sha256: sha256FileSync(target) };
   };

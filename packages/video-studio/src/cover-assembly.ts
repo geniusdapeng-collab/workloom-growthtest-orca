@@ -112,7 +112,7 @@ interface MediaStream {
   tags?: Record<string, string>;
   side_data_list?: Array<{ rotation?: number }>;
 }
-interface MediaProbe { streams: MediaStream[]; format: { duration?: string } }
+interface MediaProbe { streams: MediaStream[]; format: { duration?: string; tags?: Record<string, string> } }
 const digest = (data: string): string => createHash("sha256").update(data).digest("hex");
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "ENOENT";
 
@@ -204,6 +204,8 @@ export async function embedCoverFirstFrame(options: CoverFirstFrameInput): Promi
     const [sourceInfo, coverInfo, sourceHash, coverHash] = await Promise.all([
       probe(input, ffprobe, timeout), probe(cover, ffprobe, timeout), sha256(input), sha256(cover),
     ]);
+    if (sourceInfo.format.tags?.workloom_cover_prefix)
+      throw new CoverAssemblyError("Publication already carries a cover frame; select the clean body");
     const videos = sourceInfo.streams.filter((stream) => stream.codec_type === "video");
     const video = videos[0];
     const image = coverInfo.streams.find((stream) => stream.codec_type === "video");
@@ -235,8 +237,10 @@ export async function embedCoverFirstFrame(options: CoverFirstFrameInput): Promi
       "-c:v", "libx264", "-preset", "medium", "-crf", preserve ? "0" : "17", "-pix_fmt", pixelFormat!, "-fps_mode:v", preserve ? "cfr" : "passthrough",
       ...(preserve ? ["-r:v", video.avg_frame_rate!] : []),
       "-video_track_timescale", String(Math.round(1 / numericRate(video.time_base))),
-      "-c:a", "copy", "-c:s", "copy", "-movflags", "+faststart", pending], timeout);
+      "-c:a", "copy", "-c:s", "copy", ...(preserve ? ["-metadata", `workloom_cover_prefix=${coverHash}`] : []),
+      "-movflags", preserve ? "+faststart+use_metadata_tags" : "+faststart", pending], timeout);
     const produced = await probe(pending, ffprobe, timeout);
+    if (preserve) assertInvariant(produced.format.tags?.workloom_cover_prefix === coverHash, "Publication cover marker missing");
     const finalVideo = produced.streams.find((stream) => stream.codec_type === "video");
     assertInvariant(Boolean(finalVideo), "Publication has no video stream");
     assertInvariant(finalVideo!.width === video.width && finalVideo!.height === video.height, "Publication dimensions changed");

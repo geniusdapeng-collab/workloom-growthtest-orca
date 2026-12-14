@@ -767,7 +767,7 @@
   },
   "integrity": {
     "algorithm": "sha256",
-    "digest": "22968fcb1f4d8f164fb763cda20fbd8a78032fa15bf8ecc72e90c76781feb50c",
+    "digest": "272c33d8652dc165a03dd2998dab23db38cccf3c6a0b1921b8e27830e1fafece",
     "assets": {
       "connectors/bgm-bridge/audio-stems-trust.mjs": "701b20e1705b16b026be2900bb49430ef875c8f01f83515f297a5b0b9a50cf93",
       "connectors/bgm-bridge/audio-stems.mjs": "d83bc554f015115ed0f4ea71ac6ced4cf5bd8f44d61094489776e3d2a5ffa751",
@@ -785,8 +785,8 @@
       "connectors/bgm-bridge/sources.mjs": "ec1bb5d4a894d75e206cd6f26d5585379b7af4c18350997255ed6e686b0c5ea8",
       "connectors/bgm-bridge/synth.mjs": "e6ebdcb8d6a37e40786a8ae22d00417b19761965141c6e7fad20eecb971f085a",
       "connectors/bgm-bridge/tag.mjs": "e1b17e966f06d31ab1ea46f3134b4073a574d1aff8c8a73906261e4f097bd2a9",
-      "connectors/cine-kb-bridge/cli.mjs": "596f8d75c73c1bcf20d69cce4260f1556de4b0ed3601acb6d48d4bddfd0dc2fc",
-      "connectors/cine-kb-bridge/core.mjs": "41a4beede1b06a08ff17d11f4ffb999724789e3c9314845e0a599f53768f3304",
+      "connectors/cine-kb-bridge/cli.mjs": "81c06300c77d21ce41735dc1e093669cc6e6d2f41c8b602b7e9302a305a6713a",
+      "connectors/cine-kb-bridge/core.mjs": "8c284eaddcc54b7cdea72052a040eab3c99de5b4650a3b3cb3cf657fc9642028",
       "connectors/cine-kb-bridge/shot-intent.d.mts": "509d9d429e33e62ba472e8674fc281678e9fe500374dab505d47455b72441118",
       "connectors/cine-kb-bridge/shot-intent.mjs": "31a03c0700252cbd384c90c79baa1adff4f1d366396cdbda8501780f3006efb4",
       "connectors/color-bridge/cli.mjs": "f8cb84f36a71d58f5c0ad7e90e6d82a3ff6bf55113c7d3f63e8d11cbcb5b47a5",
@@ -1289,7 +1289,7 @@
       "skills/bgm-score-design/SKILL.md": "a8d50adf445ecb295f2dd3e5143947a558f491abb8fe9a5643d2226c6a89facc",
       "skills/bgm-vocal-separation/SKILL.md": "e044a2159d15ec850166d81c22949976adf640a076c3a9c3aac25bb0101cb640",
       "skills/caption-burnin-ops/SKILL.md": "b62ca89ca0c81b49c0ebe3813e9302ab2ded8680b7f0a2dd46ccdf1c23b82a20",
-      "skills/cinematography-kb/SKILL.md": "a71a4a7635047e3e8d5b3cfc00b99aee8b812120b49f68f39963df3c7a63f0bd",
+      "skills/cinematography-kb/SKILL.md": "79d4d03b94f55f9da845796fe97d960095414b2df6114d0f19557edbec09aeaa",
       "skills/color-delivery-spec/SKILL.md": "75c27aa318b9cf5e7ba2e6cabc4007e2c3e86e27bf81eea23b4155ad5c0742d5",
       "skills/color-grade/SKILL.md": "20e00e81422ddd3e1ef26a1c4fa0e9e6933c037f44eba8a777cddd00cd24d9c8",
       "skills/color-look-design/SKILL.md": "941eb3d6b3c0e93f65248ba9a8906e9a7b6c64d482bdd6fb71fc234c18ad8c7f",

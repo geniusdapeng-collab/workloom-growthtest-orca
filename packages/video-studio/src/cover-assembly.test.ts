@@ -74,6 +74,10 @@ describe("official publication cover assembly", () => {
     expect(receipt.video.frameCount).toBe(37); expect(receipt.video.durationSeconds).toBeCloseTo(37 / 24, 6);
     expect(receipt.bodyVideoOffsetSeconds).toBeCloseTo(1 / 24, 12);
     expect(pictures(target).slice(1)).toEqual(pictures(moving));
+    const double = join(directory, "double.mp4");
+    await expect(embedCoverFirstFrame({ input: target, cover, output: double, ffmpeg: FFMPEG, ffprobe: FFPROBE, preserveSourceFrames: true }))
+      .rejects.toThrow(/already carries a cover/);
+    expect(existsSync(double)).toBe(false);
     expect(packetClock(target)).toBe(packetClock(moving)); expect(pcm(target)).toEqual(pcm(moving));
     expect(execute(["-i", target, "-map", "0:s:0", "-f", "srt", "-"]).toString())
       .toBe(execute(["-i", moving, "-map", "0:s:0", "-f", "srt", "-"]).toString());

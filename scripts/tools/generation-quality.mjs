@@ -2,6 +2,7 @@
  * Source snapshots are captured before processors run. A manifest or a caller's
  * passed flag can never create a processing receipt. No model/provider is called.
  */
+import { assertCoverPublication } from './film-publication-policy.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -255,6 +256,45 @@ export async function inspectGenerationManifest({ root, manifest, bins, phase = 
     bindings[proof.stage][id] = outputIds;
     extra.push({ kind: `proof:${index}:descriptor`, hard: true, ok: document.id === proof.id && document.stage === proof.stage
       && JSON.stringify(document.outputs) === JSON.stringify((proof.outputs ?? []).map(({ media, sourcePath, ...row }) => row)) });
+  }
+  // Verify the actual still chosen for each export, independently of any other variant.
+  const coverProof = id => documents.find(row => row.proof.stage === 'cover' && row.proof.id === id)?.document;
+  const coverFor = id => contract.artifacts.find(asset => asset.id === `cover:${id}` && asset.role === 'cover');
+  for (const id of ['master', ...contract.variantIds]) {
+    const main = id === 'master', cover = coverFor(id);
+    const standard = contract.phase === 'standard-delivery';
+    const render = coverProof(standard ? `cover-${id}` : main ? 'cover' : `variant-cover-${id}`);
+    if (cover || render) {
+      let ok = !!cover && render?.outputs?.[0]?.sha256 === cover.sha256;
+      if (ok && standard) {
+        const local = render.execution?.processorReport?.receipt;
+        ok = local?.schemaVersion === 'workloom.local-cover-render/v1' && local.source?.sha256 === render.inputs?.[0]?.sha256
+          && local.font?.sha256 === render.inputs?.[1]?.sha256 && local.output?.sha256 === cover.sha256
+          && local.recipe?.title === render.parameters?.request?.title && local.checks?.textPixelsVisible === true
+          && local.checks?.textInsideSafeBounds === true;
+      } else if (ok && main) {
+        const design = render.execution?.design;
+        ok = design?.schema === 'film.cover/v1' && design.sourceSha256 === render.inputs?.[0]?.sha256
+          && render.inputs?.[1]?.sha256 === hashJson(design) && !!design.plan?.headline?.trim()
+          && design.heroShotId === render.execution?.background?.shotId
+          && design.platform === render.execution?.coverPlatform?.id
+          && JSON.stringify(design.canvas) === JSON.stringify(cover.resolution)
+          && JSON.stringify(design.plan) === JSON.stringify(render.execution?.plan);
+      } else if (ok) ok = render.parameters?.request?.variantId === id;
+      extra.push({ kind: `cover:${id}:render`, hard: true, ok });
+    }
+    const artifact = contract.artifacts.find(asset => asset.id === (main ? 'master' : `variant:${id}`));
+    const intro = coverProof(standard ? `cover-assembly-${id}` : main ? 'cover-intro' : `variant-intro-${id}`);
+    if (!intro && !artifact?.requiredStages?.includes('cover')) continue;
+    let detail = null;
+    try {
+      const receipt = main && !standard ? intro?.execution : intro?.execution?.processorReport;
+      assertCoverPublication({ preserveSourceFramesRequired: true, receipt,
+        inputSha256: intro?.inputs?.[0]?.sha256, coverSha256: cover?.sha256, outputSha256: artifact?.sha256 });
+      if (intro.inputs[1]?.sha256 !== cover.sha256 || intro.outputs?.[0]?.sha256 !== artifact.sha256
+          || (!standard && !main && intro.parameters?.request?.variantId !== id)) throw new Error('COVER_PUBLICATION_BINDING_MISMATCH');
+    } catch (error) { detail = errorMessage(error); }
+    extra.push({ kind: `cover:${id}:publication`, hard: true, ok: detail === null, detail });
   }
   const duplicate = new Set();
   for (const artifact of contract.artifacts) {
